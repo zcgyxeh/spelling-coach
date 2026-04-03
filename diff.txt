@@ -1,0 +1,102 @@
+diff --git a/spelling_coach_v31.html b/spelling_coach_v31.html
+index 51bd143..d775e20 100644
+--- a/spelling_coach_v31.html
++++ b/spelling_coach_v31.html
+@@ -2331,71 +2331,35 @@ const LOG_KEY = 'sc_log';
+ function appendLog(date, sc, total, sess) {
+   const existing = localStorage.getItem(LOG_KEY) || '';
+   const now = new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
++  const pickMethodsUsed = (r) => {
++    if (Array.isArray(r.methodsUsed) && r.methodsUsed.length) return r.methodsUsed;
++    const methods = [];
++    if (r.usedChunkMode) methods.push('chunk');
++    if (r.usedPhonicsMode) methods.push('phonics');
++    if (r.structAttempts && r.structAttempts.length) methods.push('structure');
++    return methods;
++  };
+   const lines = [
+-    ``,
+-    `===== 拼写练习报告 · ${date} ${now} =====`,
+-    `【练习结果】`,
+-    `总题数：${total}  答对：${sc}  答错：${total-sc}  正确率：${Math.round(sc/total*100)}%`,
+-    `【完整练习记录】`,
++    '',
++    `===== Spelling Practice Log ${date} ${now} =====`,
++    'Session Summary',
++    `total=${total} correct=${sc} wrong=${total-sc} accuracy=${Math.round(sc/total*100)}%`,
++    'Session Items',
+   ];
+-  sess.forEach((r,i) => {
+-    const s = r.correct ? '✅' : '❌';
+-    if (r.correct) {
+-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）掌握度：${r.conf||'未评'}`);
+-      // still record struct info if there were mistakes in structure step
+-      if (r.structAttempts && r.structAttempts.length > 0) {
+-        const hadStructErr = r.structAttempts.some(a => !a.allCorrect);
+-        if (hadStructErr) {
+-          lines.push(`   → 结构拆解：经过${r.structAttempts.length}次尝试才通过`);
+-          const firstFail = r.structAttempts.find(a => !a.allCorrect);
+-          if (firstFail) {
+-            const errBlocks = firstFail.blocks.filter(b => !b.ok)
+-              .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
+-            lines.push(`   → 结构错误：${errBlocks}`);
+-          }
+-        }
+-      }
+-    } else {
+-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）`);
+-      // Structure attempts (if struct mode was on)
+-      if (r.structAttempts && r.structAttempts.length > 0) {
+-        const structOk = r.structAttempts[r.structAttempts.length-1].allCorrect;
+-        const tries = r.structAttempts.length;
+-        if (!structOk) {
+-          lines.push(`   → 结构拆解：${tries}次均未通过`);
+-        } else if (tries > 1) {
+-          lines.push(`   → 结构拆解：第${tries}次才通过`);
+-        }
+-        // Show first failed attempt details
+-        const firstFail = r.structAttempts.find(a => !a.allCorrect);
+-        if (firstFail) {
+-          const errBlocks = firstFail.blocks.filter(b => !b.ok)
+-            .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
+-          lines.push(`   → 结构错误：${errBlocks}`);
+-        }
+-      }
+-      lines.push(`   → 我写的：${r.userInput}`);
+-      lines.push(`   → 拼写错误：${describeErr(r.userInput, r.word)}`);
+-      if (r.retryInput !== undefined) {
+-        const retryMark = r.retryCorrect ? '✅' : '❌';
+-        lines.push(`   → 重拼：${retryMark} ${r.retryInput}`);
+-      }
+-      lines.push(`   → 掌握度：${r.conf||'未评'}`);
+-    }
++  sess.forEach((r, i) => {
++    const methodsUsed = pickMethodsUsed(r);
++    const firstAttemptInput = r.firstAttemptInput ?? r.userInput ?? '';
++    const finalInput = r.finalInput ?? r.retryInput ?? r.userInput ?? '';
++    lines.push(`${i+1}. word=${r.word || ''}`);
++    lines.push(`   firstAttemptInput=${firstAttemptInput}`);
++    lines.push(`   finalInput=${finalInput}`);
++    lines.push(`   attemptCount=${r.attemptCount ?? 1}`);
++    lines.push(`   wrongCount=${r.wrongCount ?? (r.correct ? 0 : 1)}`);
++    lines.push(`   methodsUsed=${methodsUsed.length ? methodsUsed.join(', ') : 'none'}`);
++    lines.push(`   finalResult=${r.correct ? 'correct' : 'wrong'}`);
++    lines.push(`   confidence=${r.conf || ''}`);
+   });
+-
+-  // 错误类型自动分析
+-  const errTypes = [];
+-  const structErrWords = sess.filter(r => r.structAttempts && r.structAttempts.some(a=>!a.allCorrect)).map(r=>r.word);
+-  if (structErrWords.length) errTypes.push(`结构拆解错误（${structErrWords.length}个）：${structErrWords.join('、')}`);
+-  const spellErrWords = sess.filter(r => !r.correct).map(r => r.word);
+-  if (spellErrWords.length) errTypes.push(`拼写错误（${spellErrWords.length}个）：${spellErrWords.join('、')}`);
+-  if (errTypes.length) {
+-    lines.push(`【错误类型分析（工具自动识别）】`);
+-    errTypes.forEach(t => lines.push(`- ${t}`));
+-  }
+-
+-  lines.push(`=================================`);
++  lines.push('=================================');
+   const updated = existing + lines.join('\n');
+   localStorage.setItem(LOG_KEY, updated);
+ }

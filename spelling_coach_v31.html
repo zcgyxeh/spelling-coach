@@ -2331,71 +2331,35 @@ const LOG_KEY = 'sc_log';
 function appendLog(date, sc, total, sess) {
   const existing = localStorage.getItem(LOG_KEY) || '';
   const now = new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'});
+  const pickMethodsUsed = (r) => {
+    if (Array.isArray(r.methodsUsed) && r.methodsUsed.length) return r.methodsUsed;
+    const methods = [];
+    if (r.usedChunkMode) methods.push('chunk');
+    if (r.usedPhonicsMode) methods.push('phonics');
+    if (r.structAttempts && r.structAttempts.length) methods.push('structure');
+    return methods;
+  };
   const lines = [
-    ``,
-    `===== 拼写练习报告 · ${date} ${now} =====`,
-    `【练习结果】`,
-    `总题数：${total}  答对：${sc}  答错：${total-sc}  正确率：${Math.round(sc/total*100)}%`,
-    `【完整练习记录】`,
+    '',
+    `===== Spelling Practice Log ${date} ${now} =====`,
+    'Session Summary',
+    `total=${total} correct=${sc} wrong=${total-sc} accuracy=${Math.round(sc/total*100)}%`,
+    'Session Items',
   ];
-  sess.forEach((r,i) => {
-    const s = r.correct ? '✅' : '❌';
-    if (r.correct) {
-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）掌握度：${r.conf||'未评'}`);
-      // still record struct info if there were mistakes in structure step
-      if (r.structAttempts && r.structAttempts.length > 0) {
-        const hadStructErr = r.structAttempts.some(a => !a.allCorrect);
-        if (hadStructErr) {
-          lines.push(`   → 结构拆解：经过${r.structAttempts.length}次尝试才通过`);
-          const firstFail = r.structAttempts.find(a => !a.allCorrect);
-          if (firstFail) {
-            const errBlocks = firstFail.blocks.filter(b => !b.ok)
-              .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
-            lines.push(`   → 结构错误：${errBlocks}`);
-          }
-        }
-      }
-    } else {
-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）`);
-      // Structure attempts (if struct mode was on)
-      if (r.structAttempts && r.structAttempts.length > 0) {
-        const structOk = r.structAttempts[r.structAttempts.length-1].allCorrect;
-        const tries = r.structAttempts.length;
-        if (!structOk) {
-          lines.push(`   → 结构拆解：${tries}次均未通过`);
-        } else if (tries > 1) {
-          lines.push(`   → 结构拆解：第${tries}次才通过`);
-        }
-        // Show first failed attempt details
-        const firstFail = r.structAttempts.find(a => !a.allCorrect);
-        if (firstFail) {
-          const errBlocks = firstFail.blocks.filter(b => !b.ok)
-            .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
-          lines.push(`   → 结构错误：${errBlocks}`);
-        }
-      }
-      lines.push(`   → 我写的：${r.userInput}`);
-      lines.push(`   → 拼写错误：${describeErr(r.userInput, r.word)}`);
-      if (r.retryInput !== undefined) {
-        const retryMark = r.retryCorrect ? '✅' : '❌';
-        lines.push(`   → 重拼：${retryMark} ${r.retryInput}`);
-      }
-      lines.push(`   → 掌握度：${r.conf||'未评'}`);
-    }
+  sess.forEach((r, i) => {
+    const methodsUsed = pickMethodsUsed(r);
+    const firstAttemptInput = r.firstAttemptInput ?? r.userInput ?? '';
+    const finalInput = r.finalInput ?? r.retryInput ?? r.userInput ?? '';
+    lines.push(`${i+1}. word=${r.word || ''}`);
+    lines.push(`   firstAttemptInput=${firstAttemptInput}`);
+    lines.push(`   finalInput=${finalInput}`);
+    lines.push(`   attemptCount=${r.attemptCount ?? 1}`);
+    lines.push(`   wrongCount=${r.wrongCount ?? (r.correct ? 0 : 1)}`);
+    lines.push(`   methodsUsed=${methodsUsed.length ? methodsUsed.join(', ') : 'none'}`);
+    lines.push(`   finalResult=${r.correct ? 'correct' : 'wrong'}`);
+    lines.push(`   confidence=${r.conf || ''}`);
   });
-
-  // 错误类型自动分析
-  const errTypes = [];
-  const structErrWords = sess.filter(r => r.structAttempts && r.structAttempts.some(a=>!a.allCorrect)).map(r=>r.word);
-  if (structErrWords.length) errTypes.push(`结构拆解错误（${structErrWords.length}个）：${structErrWords.join('、')}`);
-  const spellErrWords = sess.filter(r => !r.correct).map(r => r.word);
-  if (spellErrWords.length) errTypes.push(`拼写错误（${spellErrWords.length}个）：${spellErrWords.join('、')}`);
-  if (errTypes.length) {
-    lines.push(`【错误类型分析（工具自动识别）】`);
-    errTypes.forEach(t => lines.push(`- ${t}`));
-  }
-
-  lines.push(`=================================`);
+  lines.push('=================================');
   const updated = existing + lines.join('\n');
   localStorage.setItem(LOG_KEY, updated);
 }
@@ -2421,15 +2385,9 @@ function clearLog() {
 function retryWrong() {
   const wrong = session.filter(r=>!r.correct);
   if (!wrong.length) return;
-  const errorTypes = analyzeErrors(wrong);
-  const wantedPatterns = new Set(errorTypes.map(t => t.id));
   const originalWords = new Set(wrong.map(r => r.word));
   const related = getAllWordStats()
-    .filter(stat => {
-      if (originalWords.has(stat.word)) return true;
-      const keys = new Set([...(stat.patternKeys || []), ...getErrorPatternKeys(stat.word)]);
-      return [...wantedPatterns].some(key => keys.has(key));
-    })
+    .filter(stat => originalWords.has(stat.word) || stat.totalWrong > 0)
     .sort((a, b) => practiceWeight(b) - practiceWeight(a))
     .slice(0, Math.max(6, wrong.length + 4))
     .map(stat => ({
@@ -2456,7 +2414,6 @@ function buildReport() {
   const wrong=s.filter(r=>!r.correct);
   const rescued=s.filter(r=>!r.firstAttemptCorrect && r.correct);
   const pct=Math.round(sc/total*100);
-  const etypes=analyzeErrors(s.filter(r=>!r.firstAttemptCorrect));
 
   let html=`<div class="report-stats fi">
     <div class="stat-box ok"><span class="sn">${sc}</span><span class="sl">答对</span></div>
@@ -2479,14 +2436,14 @@ function buildReport() {
 
   if (rescued.length) {
     html+=`<div class="card"><div class="card-title">⚠ 首拼错误但已纠正</div>
-    <table class="err-table"><thead><tr><th>单词</th><th>首拼输入</th><th>首拼错误类型</th><th>块状验证</th><th>块状结果</th></tr></thead><tbody>`;
+    <table class="err-table"><thead><tr><th>单词</th><th>首拼输入</th><th>块状验证</th><th>块状结果</th></tr></thead><tbody>`;
     rescued.forEach(r=>{
-      html+=`<tr><td class="tg">${r.word}</td><td class="tw">${r.firstAttemptInput || '—'}</td><td>${(r.firstAttemptErrorTypes || []).join('、') || '—'}</td><td>${r.chunkTriggered ? '已进入' : '未进入'}</td><td>${r.chunkAttemptCorrect ? '成功纠正' : '未纠正'}</td></tr>`;
+      html+=`<tr><td class="tg">${r.word}</td><td class="tw">${r.firstAttemptInput || '—'}</td><td>${r.chunkTriggered ? '已进入' : '未进入'}</td><td>${r.chunkAttemptCorrect ? '成功纠正' : '未纠正'}</td></tr>`;
     });
     html+=`</tbody></table></div>`;
   }
 
-  const reportTxt=makeAIReport(s,wrong,etypes,date,sc,total);
+  const reportTxt=makeAIReport(s,wrong,[],date,sc,total);
   html+=`<div class="card"><div class="card-title" style="justify-content:space-between">
     <span>📋 复制给 AI 分析</span>
     <button class="btn btn-primary" style="padding:6px 12px;font-size:0.68rem" onclick="copyReport()">复制全部</button>
@@ -2509,94 +2466,34 @@ function getErrPos(u,c) {
 }
 
 function analyzeErrors(wrong) {
-  const groups = new Map();
-  const add = (id, name, word) => {
-    if (!groups.has(id)) groups.set(id, { id, name, count: 0, words: [] });
-    const bucket = groups.get(id);
-    bucket.count += 1;
-    if (!bucket.words.includes(word)) bucket.words.push(word);
-  };
-  wrong.forEach(r => {
-    const user = (r.firstAttemptInput || r.userInput || '').toLowerCase();
-    const word = (r.word || '').toLowerCase();
-    const details = getErrPos(user, word);
-    if ((/ie|ei/.test(word) || /(ieve|ceive)$/.test(word)) && user !== word) add('ie_ei_confusion', 'ie/ei 混淆', r.word);
-    if (/([bcdfghjklmnpqrstvwxyz])\1/.test(word) && !/([bcdfghjklmnpqrstvwxyz])\1/.test(user)) add('double_consonant', '双写辅音', r.word);
-    if (word.startsWith('wr') && !user.startsWith('wr')) add('wr_silent_w', 'wr- 静音 w', r.word);
-    if (/(tion|sion)$/.test(word) && !/(tion|sion)$/.test(user)) add('tion_sion', 'tion/sion 词尾', r.word);
-    if (details.some(d=>d.type==='sub'&&'aeiou'.includes(d.correct || ''))) add('short_vowel_swap', '短元音替换', r.word);
-    if (word.length >= 7 && user.length <= word.length - 2) add('missing_middle_chunk', '中段缺块', r.word);
-  });
-  return [...groups.values()].sort((a, b) => b.count - a.count);
+  return [];
 }
 
 function makeAIReport(sess,wrong,etypes,date,sc,total) {
   const lines=[
-    `===== 拼写练习报告 · ${date} =====`,``,
-    `【练习结果】`,
-    `总题数：${total}  答对：${sc}  答错：${total-sc}  正确率：${Math.round(sc/total*100)}%`,``,
-    `【完整练习记录】`,
+    `===== Spelling Practice Report ${date} =====`, '',
+    'Session Summary',
+    `total=${total} correct=${sc} wrong=${total-sc} accuracy=${Math.round(sc/total*100)}%`, '',
+    'Session Items',
   ];
-	sess.forEach((r,i)=>{
-    const s=r.correct?'✅':'❌';
-    if (r.correct) {
-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）掌握度：${r.conf||'未评'}`);
-      // 答对但结构步骤出过错
-      if (r.structAttempts && r.structAttempts.length > 0) {
-        const hadStructErr = r.structAttempts.some(a => !a.allCorrect);
-        if (hadStructErr) {
-          lines.push(`   → 结构拆解：经过${r.structAttempts.length}次尝试才通过`);
-          const firstFail = r.structAttempts.find(a => !a.allCorrect);
-          if (firstFail) {
-            const errBlocks = firstFail.blocks.filter(b => !b.ok)
-              .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
-            lines.push(`   → 结构错误：${errBlocks}`);
-          }
-        }
-      }
-    } else {
-      lines.push(`${i+1}. ${s} ${r.word}（${r.meaning}）`);
-      // 结构拆解信息
-      if (r.structAttempts && r.structAttempts.length > 0) {
-        const structOk = r.structAttempts[r.structAttempts.length-1].allCorrect;
-        const tries = r.structAttempts.length;
-        if (!structOk) {
-          lines.push(`   → 结构拆解：${tries}次均未通过`);
-        } else if (tries > 1) {
-          lines.push(`   → 结构拆解：第${tries}次才通过`);
-        }
-        const firstFail = r.structAttempts.find(a => !a.allCorrect);
-        if (firstFail) {
-          const errBlocks = firstFail.blocks.filter(b => !b.ok)
-            .map(b => `"${b.label}"写了"${b.userVal||'空'}"应为"${b.correct}"`).join('、');
-          lines.push(`   → 结构错误：${errBlocks}`);
-        }
-      }
-      lines.push(`   → 我写的：${r.userInput}`);
-      lines.push(`   → 拼写错误：${describeErr(r.userInput,r.word)}`);
-      if (r.retryInput !== undefined) {
-        const retryMark = r.retryCorrect ? '✅' : '❌';
-        lines.push(`   → 重拼：${retryMark} ${r.retryInput}`);
-      }
-      lines.push(`   → 掌握度：${r.conf||'未评'}`);
-    }
+  sess.forEach((r,i)=>{
+    const methodsUsed = Array.isArray(r.methodsUsed) && r.methodsUsed.length
+      ? r.methodsUsed
+      : [
+          ...(r.usedChunkMode ? ['chunk'] : []),
+          ...(r.usedPhonicsMode ? ['phonics'] : []),
+          ...(r.structAttempts && r.structAttempts.length ? ['structure'] : [])
+        ];
+    lines.push(`${i+1}. word=${r.word || ''}`);
+    lines.push(`   firstAttemptInput=${r.firstAttemptInput ?? r.userInput ?? ''}`);
+    lines.push(`   finalInput=${r.finalInput ?? r.retryInput ?? r.userInput ?? ''}`);
+    lines.push(`   attemptCount=${r.attemptCount ?? 1}`);
+    lines.push(`   wrongCount=${r.wrongCount ?? (r.correct ? 0 : 1)}`);
+    lines.push(`   methodsUsed=${methodsUsed.length ? methodsUsed.join(', ') : 'none'}`);
+    lines.push(`   finalResult=${r.correct ? 'correct' : 'wrong'}`);
+    lines.push(`   confidence=${r.conf || ''}`);
   });
-  lines.push(``);
-  lines.push(`【错误类型分析（工具自动识别）】`);
-  const structErrWords = sess.filter(r => r.structAttempts && r.structAttempts.some(a=>!a.allCorrect)).map(r=>r.word);
-  const allEtypes = [];
-  if (structErrWords.length) allEtypes.push(`结构拆解错误（${structErrWords.length}个）：${structErrWords.join('、')}`);
-  etypes.forEach(t=>allEtypes.push(`${t.name}（${t.count}个）：${t.words.join('、')}`));
-  if (!allEtypes.length) lines.push(`无明显规律`);
-  else allEtypes.forEach(t=>lines.push(`- ${t}`));
-  lines.push(``);
-  lines.push(`【请AI做以下事情】`);
-  lines.push(`1. 分析我核心薄弱点`);
-  lines.push(`2. 根据错误类型给我明天5个训练词`);
-  lines.push(`3. 说明明天练习重点`);
-  lines.push(``);
-  lines.push(`（词单格式请用：单词, 中文含义, 音节, 记忆提示）`);
-  lines.push(`=================================`);
+  lines.push('=================================');
   return lines.join('\n');
 }
 
